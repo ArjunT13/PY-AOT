@@ -1,0 +1,6 @@
+build/
+toolchain/
+__pycache__/
+*.o
+*.ll
+.DS_Store
