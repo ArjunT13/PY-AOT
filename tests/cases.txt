@@ -1,0 +1,603 @@
+# Test cases for tests/run_tests.py (see the docstring there for the format).
+# Every run case is also a valid Python program; CPython's output is the
+# expected output unless the case gives its own.
+
+=== run arithmetic
+# Integer and float arithmetic: precedence, unary minus, true division,
+# mixed int/float promotion, and float formatting (compared with CPython).
+a = 7
+b = 2
+print(a + b, a - b, a * b, a / b)
+print(-a, -(-a), -a * b, -a - b, 3 - -2)
+print(2 + 3 * 4, (2 + 3) * 4, 10 - 4 - 3, 100 / 10 / 5)
+x = 1.5
+print(x * 2, 2 * x, x / 2, x + a, a - x)
+print(1 / 3, 2 / 3, -1 / 3, 10 / 4)
+big = 9223372036854775807
+print(big, -big, big / 2)
+print(0.1 + 0.2, 0.1 * 3, 1e300 * 1e10, -1e300 * 1e10)
+print(1e16, 1e15, 123456789.125, 1e-4, 1e-5, 5e-324, 1.7976931348623157e308)
+print(1., .5, 1_000_000, 2.5e3, 1E-2)
+z = 0.0
+print(z, -z, z * -1.0)
+y = 2.0
+y = y * y
+y = y * y
+print(y, y / 3.0)
+
+=== run arrays
+# Array allocation, int and float element types, negative indices,
+# empty and negative lengths, and rebinding a name to a new array.
+n = 8
+A = [0] * n
+for i in range(n):
+    A[i] = i * i
+print(A[0], A[7], A[-1], A[-8])
+
+F = [0.5] * n
+for i in range(n):
+    F[i] = F[i] * i
+print(F[3], F[-1])
+
+E = [1.0] * 0
+N = [2.0] * -3
+print("empty arrays ok")
+
+M = [3.0] * (n + 2)
+print(M[9])
+
+for r in range(3):
+    T = [1.0 * r] * 4
+print(T[3])
+
+idx = 2
+A[idx + 1] = A[idx] + A[-1]
+print(A[3])
+
+=== run builtins
+# input(), int(), float() and len(), reading the stdin section below.
+n = int(input())
+scale = float(input())
+print(input("name? "))
+print(n, scale)
+A = [1.0] * n
+for i in range(len(A)):
+    A[i] = i * scale
+print(A[n - 1], len(A))
+print(int(3.9), int(-3.9), int(True), int("  -42 "), int("1_000"))
+print(float(3), float(" 2.5e3 "), float("-inf"), float("nan"), float(False), float(".5"))
+print(int(2.5e9) * 2, float(10) / 4)
+B = [0] * int(input())
+print(len(B))
+--- stdin
+5
+0.25
+PY-AOT
+ 3 
+
+=== run comparisons
+# Comparisons, bool values, not / and / or with short-circuit evaluation.
+a = 3
+b = 4.5
+print(a < b, a > b, a <= 3, a >= 4, a == 3.0, a != 3)
+print(b == 4.5, b != 4.5, 1 == 1.0, 2.5 > 2, -1 < 0)
+t = True
+f = False
+print(t == f, t != f, not t, not f)
+print(not 0, not 7, not 1.5, not 0.0)
+print(t and f, t or f, f or t, t and t, f and t, f or f)
+n = 5
+A = [1.0] * n
+i = n
+print(i < n and A[i] > 0.0)
+i = 2
+print(i < n and A[i] > 0.0)
+print(i >= n or A[i] == 1.0)
+print(a < b and b < 10.0 or f)
+print(not a < b, not (a > b))
+c = a < b
+if c:
+    print("c is", c)
+
+=== run control_flow
+# if / elif / else, while, nested for loops, and Python's for-loop semantics:
+# range() is evaluated once, assigning the loop variable in the body does not
+# change the iteration, and the variable keeps its last value afterwards.
+total = 0
+for i in range(10):
+    if i == 3:
+        total = total + 100
+    elif i < 3:
+        total = total + 1
+    else:
+        total = total + i
+print(total)
+
+count = 0
+for i in range(0):
+    count = count + 1
+for i in range(-5):
+    count = count + 1
+print(count)
+
+for i in range(4):
+    i = i * 10
+print(i)
+
+n = 3
+for j in range(n):
+    n = n + 1
+print(n, j)
+
+k = 0
+while k < 10:
+    k = k + 3
+print(k)
+
+s = 0
+for p in range(4):
+    for q in range(p):
+        s = s + p * q
+print(s)
+
+x = 10
+while x > 0:
+    if x > 5:
+        x = x - 3
+    else:
+        x = x - 1
+print(x)
+
+if 0:
+    print("never")
+if 2.5:
+    print("float is truthy")
+if not 0.0:
+    print("zero is falsy")
+if x == 0:
+    pass
+else:
+    print("never")
+
+=== run definite_assignment
+# Variables assigned on some paths only. A read that may run before the
+# assignment is checked at run time; these all succeed.
+n = 4
+for i in range(n):
+    last = i * 10
+print(last)
+
+if n > 2:
+    branch = 1
+else:
+    branch = 2
+print(branch)
+
+k = 0
+while k < 3:
+    if k > 0:
+        print("previous", prev)
+    prev = k * 1.5
+    k = k + 1
+
+A = [0] * 0
+if n > 0:
+    A = [7] * n
+print(A[n - 1], len(A))
+
+=== run error_float_parse
+# Underscores must separate digits.
+print(float("1_0"))
+y = float("1__0")
+
+=== run error_input_eof
+# input() at end of input raises EOFError.
+print(input())
+print(input())
+--- stdin
+only line
+
+=== run error_int_nan
+# int() of NaN raises ValueError.
+z = float("nan")
+k = int(z)
+
+=== run error_int_parse
+# int() of a malformed string raises ValueError, as in CPython.
+print("start")
+x = int("12abc")
+
+=== run lexer_blank_lines
+# Blank lines, whitespace-only lines and comments at any indentation
+# inside a block do not change the indentation level.
+x = 1
+if x > 0:
+    print("a")
+      
+# comment at column 0
+        # deeper comment
+    print("b")
+
+print("c")  # trailing comment
+
+=== run lexer_crlf crlf
+# Windows line endings.
+x = 1
+if x > 0:
+    print("a")
+
+    print("c")
+print("d")
+
+=== run lexer_no_final_newline no-final-newline
+# File ends without a newline inside two open blocks.
+x = 1
+if x > 0:
+    print("a")
+    if x > 0:
+        print("b")
+
+=== run lexer_tabs
+# Tab indentation (a tab advances to the next multiple of 8 columns).
+x = 1
+if x > 0:
+	print("tab")
+	if x:
+		print("two tabs")
+print("e")
+
+=== run loop_dependences
+# Loops whose iterations depend on earlier iterations. Their results are only
+# correct if the iterations run in order, so they guard against unsound
+# vectorization or reordering.
+n = 1000
+A = [1.0] * n
+for i in range(n - 1):
+    A[i + 1] = A[i] + 1.0
+print(A[n - 1], A[500])
+
+P = [1] * n
+for i in range(n - 1):
+    P[i + 1] = P[i + 1] + P[i]
+print(P[n - 1], P[499])
+
+B = [0.0] * n
+for i in range(n):
+    B[i] = i * 1.0
+for i in range(n - 1):
+    B[i] = B[i + 1] * 2.0
+print(B[0], B[998], B[999])
+
+F = [0] * 90
+F[1] = 1
+for i in range(88):
+    F[i + 2] = F[i + 1] + F[i]
+print(F[89])
+
+G = [0.0] * 100
+G[0] = 1.0
+G[99] = 1.0
+for it in range(50):
+    for i in range(98):
+        G[i + 1] = (G[i] + G[i + 2]) / 2.0
+print(G[1], G[50], G[98])
+
+R = [0.0] * 10
+for i in range(10):
+    R[i] = i * 1.0
+for i in range(5):
+    tmp = R[i]
+    R[i] = R[9 - i]
+    R[9 - i] = tmp
+print(R[0], R[4], R[5], R[9])
+
+=== run name_error_array
+# An array allocated only inside a loop that does not run.
+for i in range(0):
+    A = [0.0] * 3
+A[0] = 1.0
+
+=== run name_error_branch
+# Assigned only in the branch that is not taken.
+x = 5
+if x > 10:
+    y = 1
+print(x)
+print(y + 1)
+
+=== run name_error_loop
+# The loop body never runs, so 'last' is unassigned and reading it raises
+# NameError, as in CPython (the output before the error must match too).
+n = 0
+for i in range(n):
+    last = i
+print("before")
+print(last)
+print("not reached")
+
+=== run printing
+# print() with several arguments, strings and escapes, bools and numbers.
+print("hello", 'world')
+print("tab\tand \"quotes\" and \\ backslash and 'single'")
+print()
+print(1, 2.0, True, "x", -5, -2.5)
+print("a", "b", "", "c")
+
+=== run reductions
+# Floating-point reductions. PY-AOT emits no fast-math flags, so the sums
+# are evaluated in source order and match CPython bit for bit.
+S = [0.1] * 100000
+total = 0.0
+for i in range(100000):
+    total = total + S[i]
+print(total)
+
+A = [1.0000001] * 250000
+B = [1.0000001] * 250000
+dot = 0.0
+for i in range(250000):
+    dot = dot + A[i] * B[i]
+print(dot)
+
+H = [0.0] * 1000
+for i in range(1000):
+    H[i] = 1.0 / (i + 1)
+harmonic = 0.0
+for i in range(1000):
+    harmonic = harmonic + H[i]
+print(harmonic)
+
+isum = 0
+for i in range(100000):
+    isum = isum + i * i
+print(isum)
+
+=== run type_unification
+# A variable assigned both int and float values has type float (int and
+# float join to float). Here the int value is never printed, so the output
+# matches CPython.
+total = 0
+for i in range(10):
+    total = total + i * 0.5
+print(total)
+
+count = 0
+x = 1
+while x < 100:
+    x = x * 3
+    count = count + 1
+print(x, count)
+
+best = -1
+A = [0.0] * 5
+for i in range(5):
+    A[i] = (i * 7 + 3) * 0.25
+    if A[i] > best:
+        best = A[i]
+print(best)
+
+=== run type_unification_print
+# Documents the one visible difference from CPython that type unification
+# causes: x holds int 0 at the first print, but its type is float because it
+# is later assigned 0.5, so PY-AOT prints 0.0 where CPython prints 0.
+x = 0
+print(x)
+x = 0.5
+print(x)
+--- expected
+0.0
+0.5
+
+=== error alloc_trailing_op
+# expect-error: syntax error, unexpected +
+A = [0.0] * 3 + 1
+
+=== error array_alias
+# expect-error: 'A' is an array
+A = [0.0] * 3
+B = A
+
+=== error array_as_scalar
+# expect-error: 'A' is an array; read its elements as A[i]
+A = [0.0] * 3
+x = A + 1
+
+=== error array_elem_bool
+# expect-error: array elements must be int or float, not bool
+A = [True] * 3
+
+=== error array_len_float
+# expect-error: array length must be an int, not float
+A = [0.0] * (2.5)
+
+=== error array_to_scalar
+# expect-error: 'A' is an array; it can only be reassigned with [v] * n
+A = [0.0] * 3
+A = 1.0
+
+=== error bad_dedent
+# expect-error: :4: error: unindent does not match any outer indentation level
+if True:
+        x = 1
+    y = 2
+
+=== error bool_arith
+# expect-error: unsupported operand types for +: 'bool' and 'int'
+x = True + 1
+
+=== error chained_compare
+# expect-error: syntax error, unexpected <
+print(1 < 2 < 3)
+
+=== error compare_str
+# expect-error: comparison between 'str' and 'int' is not supported
+print("a" < 1)
+
+=== error first_line_indent
+  x = 1
+# expect-error: :1: error: unexpected indent
+
+=== error float_index
+# expect-error: array indices must be int, not float
+A = [0.0] * 3
+print(A[1.0])
+
+=== error float_into_int_array
+# expect-error: cannot store a value of type float into an element of 'A' of type int
+A = [0] * 3
+A[0] = 2.5
+
+=== error index_scalar
+# expect-error: 'x' is not an array and cannot be indexed
+x = 1
+print(x[0])
+
+=== error input_prompt_type
+# expect-error: input() prompt must be a str, not int
+x = input(5)
+
+=== error int_arity
+# expect-error: int() takes 1 argument (2 given)
+x = int(1, 2)
+
+=== error int_overflow
+# expect-error: integer literal does not fit in 64 bits
+x = 99999999999999999999
+
+=== error invalid_char
+# expect-error: invalid character '$'
+x = 1 $ 2
+
+=== error leading_zero
+# expect-error: leading zeros in decimal integer literals are not permitted
+x = 007
+
+=== error logical_non_bool
+# expect-error: operands of 'and' must be bool, not int
+x = 1 and 2
+
+=== error logical_non_bool_rhs
+# expect-error: operands of 'or' must be bool, not float
+x = False or 2.5
+
+=== error loop_var_type
+# expect-error: loop variable 'i' must be an int, but 'i' also holds values of type float
+i = 0.5
+for i in range(3):
+    pass
+
+=== error multiple_errors
+# expect-error: :3: error: name 'u' is not defined
+# expect-error: :4: error: name 'v' is not defined
+x = u
+y = v
+
+=== error range_float
+# expect-error: range() argument must be an int, not float
+for i in range(2.5):
+    pass
+
+=== error reassign_bool_int
+# expect-error: :3: error: cannot assign a value of type bool to 'x', which also holds values of type int (line 2)
+x = 0
+x = True
+
+=== error str_variable
+# expect-error: cannot assign a str to 's': strings can only be printed or converted with int() and float()
+s = input()
+
+=== error scalar_to_array
+# expect-error: 'x' is a scalar of type int and cannot be redefined as an array
+x = 1
+x = [0.0] * 3
+
+=== error self_only_type
+# expect-error: cannot infer a type for 'x': it is only ever assigned values computed from itself
+x = x + 1
+
+=== error string_arith
+# expect-error: unsupported operand types for +: 'str' and 'str'
+s = "a" + "b"
+
+=== error string_condition
+# expect-error: a value of type str cannot be used as an if condition
+if "x":
+    pass
+
+=== error undefined_name
+# expect-error: :2: error: name 'y' is not defined
+print(y)
+
+=== error unexpected_indent
+# expect-error: :3: error: syntax error, unexpected indent
+x = 1
+    y = 2
+
+=== error unknown_function
+# expect-error: unknown function 'abs' (PY-AOT supports input, int, float and len)
+x = abs(-1)
+
+=== error unsupported_keyword
+# expect-error: 'def' is not supported by PY-AOT
+def f():
+    pass
+
+=== error unsupported_operator
+# expect-error: operator '//' is not supported by PY-AOT
+x = 7 // 2
+
+=== error unterminated_string
+# expect-error: unterminated string literal
+print("abc)
+
+=== ir definite_assignment_checks
+# Definite-assignment analysis: only the read of 'prev' (which can run before
+# 'prev' is assigned, as far as the compiler can tell) gets a run-time check;
+# 'total' and the loop variables are always assigned before they are read.
+# ir-pre: NameError: name 'prev' is not defined
+# ir-pre-not: NameError: name '(total|k|i)' is not defined
+total = 0.0
+k = 0
+while k < 3:
+    if k > 0:
+        total = total + prev
+    prev = k * 1.5
+    k = k + 1
+for i in range(3):
+    total = total + i
+print(total)
+
+=== ir vectorize_elementwise
+# The elementwise kernel must be vectorized by LLVM's standard -O3 pipeline
+# from plain IR: no vectorization hints, no fast-math flags, and the
+# negative-index wraparound select folds away for a loop counter. Every read is
+# definitely assigned, so there are no run-time NameError checks either.
+# remark: 16: vectorized loop
+# ir-pre-not: llvm\.loop|llvm\.mem\.parallel_loop_access|llvm\.access\.group
+# ir-pre-not: \b(fast|reassoc|nnan|ninf|nsz|arcp|contract|afn)\b
+# ir-pre-not: NameError
+# ir-opt: <\d+ x double>
+# ir-opt-not: \bselect\b
+# ir-opt-not: \b(fast|reassoc|nnan|ninf|nsz|arcp|contract|afn)\b
+A = [1.5] * 4096
+B = [2.0] * 4096
+C = [0.0] * 4096
+
+for i in range(4096):
+    C[i] = A[i] * B[i]
+
+print(C[0], C[2048], C[4095])
+
+=== ir vectorize_int_reduction
+# Integer addition is associative, so LLVM may vectorize this reduction
+# without any change in the result.
+# remark: 9: vectorized loop
+N = [0] * 10000
+for i in range(10000):
+    N[i] = i
+
+total = 0
+for i in range(10000):
+    total = total + N[i]
+print(total)
+

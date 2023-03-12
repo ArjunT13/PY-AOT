@@ -1,0 +1,172 @@
+# Benchmark kernels for bench/bench.py. Each kernel is a PY-AOT program, which
+# is also a valid Python program that CPython runs as the baseline, and a C
+# version of the same loops. The inputs (size, repetitions, coefficients) come
+# from standard input, so that no compiler can specialise on them, and every
+# repetition depends on the one before, so that none can be skipped.
+
+=== header common.h
+/* Shared by the C reference kernels: reading the inputs, the timer that
+ * reports in the same format as the PY-AOT runtime, and a checked malloc. */
+#define _POSIX_C_SOURCE 200809L
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+
+static double now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec * 1e3 + (double)ts.tv_nsec / 1e6;
+}
+
+static long read_long(void) {
+    long v;
+    if (scanf("%ld", &v) != 1) { fprintf(stderr, "expected an integer on stdin\n"); exit(1); }
+    return v;
+}
+
+static double read_double(void) {
+    double v;
+    if (scanf("%lf", &v) != 1) { fprintf(stderr, "expected a number on stdin\n"); exit(1); }
+    return v;
+}
+
+static double *alloc_doubles(long n) {
+    double *p = malloc((size_t)(n > 0 ? n : 1) * sizeof *p);
+    if (!p) { fprintf(stderr, "MemoryError\n"); exit(1); }
+    return p;
+}
+
+static void report(double start_ms) {
+    fprintf(stderr, "[pyaot] pyaot_main returned 0 in %.6f ms\n", now_ms() - start_ms);
+}
+
+=== py saxpy
+# SAXPY, Y[i] = a * X[i] + Y[i]: streaming, vectorizable (BLAS level 1).
+# The store into X[0] after each repetition makes each repetition depend on
+# the previous one. Without it a compiler may interchange the two loops
+# (GCC -O3 does) and keep Y[i] in a register across repetitions, which would
+# no longer measure one pass over memory.
+n = int(input())
+reps = int(input())
+a = float(input())
+X = [0.0] * n
+Y = [0.0] * n
+for i in range(n):
+    X[i] = 1.0 + i * 1e-6
+    Y[i] = 0.5 - i * 1e-7
+
+for r in range(reps):
+    for i in range(n):
+        Y[i] = a * X[i] + Y[i]
+    X[0] = Y[n - 1] * 1e-6
+
+checksum = 0.0
+for i in range(n):
+    checksum = checksum + Y[i]
+print(checksum)
+
+=== c saxpy
+/* C version of the saxpy kernel. */
+#include "common.h"
+
+int main(void) {
+    double t0 = now_ms();
+    long n = read_long(), reps = read_long();
+    double a = read_double();
+    double *X = alloc_doubles(n), *Y = alloc_doubles(n);
+    for (long i = 0; i < n; ++i) { X[i] = 1.0 + i * 1e-6; Y[i] = 0.5 - i * 1e-7; }
+    for (long r = 0; r < reps; ++r) {
+        for (long i = 0; i < n; ++i) Y[i] = a * X[i] + Y[i];
+        X[0] = Y[n - 1] * 1e-6;
+    }
+    double checksum = 0.0;
+    for (long i = 0; i < n; ++i) checksum = checksum + Y[i];
+    printf("%.17g\n", checksum);
+    free(X); free(Y);
+    report(t0);
+    return 0;
+}
+
+=== py dot
+# Dot product, a floating-point reduction. Summed in source order (no
+# fast-math), so the result equals CPython's bit for bit; reordering the sum
+# would be needed to vectorize it on most targets.
+n = int(input())
+reps = int(input())
+A = [0.0] * n
+B = [0.0] * n
+for i in range(n):
+    A[i] = 1.0 + i * 1e-6
+    B[i] = 2.0 - i * 1e-6
+
+s = 0.0
+for r in range(reps):
+    s = 0.0
+    for i in range(n):
+        s = s + A[i] * B[i]
+    A[0] = s * 1e-9
+print(s)
+
+=== c dot
+/* C version of the dot kernel. */
+#include "common.h"
+
+int main(void) {
+    double t0 = now_ms();
+    long n = read_long(), reps = read_long();
+    double *A = alloc_doubles(n), *B = alloc_doubles(n);
+    for (long i = 0; i < n; ++i) { A[i] = 1.0 + i * 1e-6; B[i] = 2.0 - i * 1e-6; }
+    double s = 0.0;
+    for (long r = 0; r < reps; ++r) {
+        s = 0.0;
+        for (long i = 0; i < n; ++i) s = s + A[i] * B[i];
+        A[0] = s * 1e-9;
+    }
+    printf("%.17g\n", s);
+    free(A); free(B);
+    report(t0);
+    return 0;
+}
+
+=== py stencil
+# 1-D Jacobi stencil, two sweeps per repetition (A -> B, then B -> A):
+# neighbouring loads, vectorizable because A and B are different arrays.
+n = int(input())
+reps = int(input())
+A = [0.0] * n
+B = [0.0] * n
+for i in range(n):
+    A[i] = 1.0 + i * 1e-6
+    B[i] = A[i]
+
+for r in range(reps):
+    for i in range(n - 2):
+        B[i + 1] = (A[i] + A[i + 1] + A[i + 2]) / 3.0
+    for i in range(n - 2):
+        A[i + 1] = (B[i] + B[i + 1] + B[i + 2]) / 3.0
+
+checksum = 0.0
+for i in range(n):
+    checksum = checksum + A[i]
+print(checksum)
+
+=== c stencil
+/* C version of the stencil kernel. */
+#include "common.h"
+
+int main(void) {
+    double t0 = now_ms();
+    long n = read_long(), reps = read_long();
+    double *A = alloc_doubles(n), *B = alloc_doubles(n);
+    for (long i = 0; i < n; ++i) { A[i] = 1.0 + i * 1e-6; B[i] = A[i]; }
+    for (long r = 0; r < reps; ++r) {
+        for (long i = 0; i < n - 2; ++i) B[i + 1] = (A[i] + A[i + 1] + A[i + 2]) / 3.0;
+        for (long i = 0; i < n - 2; ++i) A[i + 1] = (B[i] + B[i + 1] + B[i + 2]) / 3.0;
+    }
+    double checksum = 0.0;
+    for (long i = 0; i < n; ++i) checksum = checksum + A[i];
+    printf("%.17g\n", checksum);
+    free(A); free(B);
+    report(t0);
+    return 0;
+}
