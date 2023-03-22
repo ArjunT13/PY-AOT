@@ -601,3 +601,79 @@ for i in range(10000):
     total = total + N[i]
 print(total)
 
+=== run index_nonnegative
+# The negative-index wraparound is left out only where the index is provably
+# >= 0. Each case below reads through a negative index, which must still wrap
+# around as in Python; a wrong proof would read outside the array instead.
+A = [0] * 6
+for i in range(6):
+    A[i] = i * 10
+
+# The loop variable is assigned in the body before the read.
+for i in range(3):
+    i = i - 5
+    print(A[i + 1])
+
+# Assigned on one branch only.
+for i in range(3):
+    if i == 1:
+        i = -3
+    print(A[i + 2])
+for i in range(3):
+    if i == 1:
+        pass
+    else:
+        i = -3 - i
+    print(A[i + 2])
+
+# Assigned at the end of a while body; the next pass reads it at the start.
+for i in range(2):
+    k = 0
+    while k < 2:
+        print(A[i + 1])
+        i = -4 - k
+        k = k + 1
+
+# An outer loop variable assigned inside an inner loop.
+for i in range(2):
+    for j in range(2):
+        print(A[i + j], A[i + 1])
+        i = -5
+
+# After the loop the variable keeps its last value, here negative.
+print(A[i + 1])
+
+# A loop that runs zero times leaves its variable as it was.
+i = -2
+for i in range(0):
+    pass
+print(A[i + 1])
+
+# Subtracting can take the index below zero.
+for i in range(2):
+    print(A[i - 1])
+
+# Provably non-negative indices: loop variable plus literals.
+for i in range(3):
+    print(A[i] + A[i + 1] + A[0 + i + 2] + A[3])
+
+=== ir no_wraparound_for_loop_index
+# A range() loop variable plus non-negative literals, or a literal, cannot be
+# negative, so these indices get no negative-index wraparound, and the stencil
+# loop is vectorized.
+# ir-pre-not: isneg
+# remark: 8: vectorized loop
+A = [1.0] * 64
+B = [0.0] * 64
+for i in range(62):
+    B[i + 1] = (A[i] + A[i + 1] + A[i + 2]) / 3.0
+print(B[1], B[62])
+
+=== ir wraparound_kept
+# An index that may be negative keeps Python's wraparound.
+# ir-pre: isneg
+A = [1.0] * 64
+B = [0.0] * 64
+for i in range(64):
+    B[i] = A[i - 1]
+print(B[0], B[63])

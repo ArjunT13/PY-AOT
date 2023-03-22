@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -68,6 +69,7 @@ public:
     virtual Ty analyze(Sema& sema) = 0;
     virtual llvm::Value* codegen(CodeGen& cg) = 0;
     virtual VariableRef* asVariableRef() { return nullptr; }
+    virtual bool nonNegativeSum(const Sema&, int&, int64_t&) const { return false; }
     Ty type() const { return type_; }
 
 protected:
@@ -81,6 +83,7 @@ public:
     IntLiteral(int line, int64_t value) : Expr(line), value_(value) {}
     Ty analyze(Sema& sema) override;
     llvm::Value* codegen(CodeGen& cg) override;
+    bool nonNegativeSum(const Sema& sema, int& variables, int64_t& constant) const override;
 
 private:
     int64_t value_;
@@ -122,6 +125,7 @@ public:
     Ty analyze(Sema& sema) override;
     llvm::Value* codegen(CodeGen& cg) override;
     VariableRef* asVariableRef() override { return this; }
+    bool nonNegativeSum(const Sema& sema, int& variables, int64_t& constant) const override;
     const std::string& name() const { return name_; }
 
 private:
@@ -140,6 +144,7 @@ private:
     std::string name_;
     ExprPtr index_;
     bool checkDefined_ = false;
+    bool indexNonNegative_ = false;
 };
 
 // input(), int(x), float(x) or len(A).
@@ -187,6 +192,7 @@ public:
     BinaryArith(int line, ArithOp op, Expr* lhs, Expr* rhs) : Expr(line), op_(op), lhs_(lhs), rhs_(rhs) {}
     Ty analyze(Sema& sema) override;
     llvm::Value* codegen(CodeGen& cg) override;
+    bool nonNegativeSum(const Sema& sema, int& variables, int64_t& constant) const override;
 
 private:
     ArithOp op_;
@@ -227,6 +233,7 @@ public:
     using Node::Node;
     virtual void analyze(Sema& sema) = 0;
     virtual void codegen(CodeGen& cg) = 0;
+    virtual void collectScalarWrites(std::set<std::string>&) const {}
 };
 
 using StmtPtr = std::unique_ptr<Stmt>;
@@ -239,6 +246,7 @@ public:
     }
     void analyze(Sema& sema) override;
     void codegen(CodeGen& cg) override;
+    void collectScalarWrites(std::set<std::string>& out) const override;
 
 private:
     std::vector<StmtPtr> stmts_;
@@ -262,6 +270,7 @@ public:
     AssignStmt(int line, std::string name, Expr* value) : Stmt(line), name_(std::move(name)), value_(value) {}
     void analyze(Sema& sema) override;
     void codegen(CodeGen& cg) override;
+    void collectScalarWrites(std::set<std::string>& out) const override { out.insert(name_); }
 
 private:
     std::string name_;
@@ -293,6 +302,7 @@ private:
     std::string name_;
     ExprPtr index_, value_;
     bool checkDefined_ = false;
+    bool indexNonNegative_ = false;
 };
 
 class PrintStmt : public Stmt {
@@ -314,6 +324,7 @@ public:
         : Stmt(line), cond_(cond), then_(thenBlock), else_(elseBlock) {}
     void analyze(Sema& sema) override;
     void codegen(CodeGen& cg) override;
+    void collectScalarWrites(std::set<std::string>& out) const override;
 
 private:
     ExprPtr cond_;
@@ -325,6 +336,7 @@ public:
     WhileStmt(int line, Expr* cond, BlockStmt* body) : Stmt(line), cond_(cond), body_(body) {}
     void analyze(Sema& sema) override;
     void codegen(CodeGen& cg) override;
+    void collectScalarWrites(std::set<std::string>& out) const override { body_->collectScalarWrites(out); }
 
 private:
     ExprPtr cond_;
@@ -338,6 +350,7 @@ public:
         : Stmt(line), var_(std::move(var)), stop_(stop), body_(body) {}
     void analyze(Sema& sema) override;
     void codegen(CodeGen& cg) override;
+    void collectScalarWrites(std::set<std::string>& out) const override;
 
 private:
     std::string var_;

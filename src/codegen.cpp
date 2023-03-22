@@ -38,8 +38,7 @@ public:
     void markDefined(const std::string& name);
     void checkDefined(const std::string& name, int line);
 
-    // Address of A[index]
-    llvm::Value* elementPointer(const std::string& name, llvm::Value* index);
+    llvm::Value* elementPointer(const std::string& name, llvm::Value* index, bool nonNegative);
 
     llvm::FunctionCallee runtimeFunction(const char* name, llvm::Type* ret, llvm::ArrayRef<llvm::Type*> params,
                                          bool noReturn = false);
@@ -117,11 +116,14 @@ llvm::Value* CodeGen::truth(llvm::Value* v, Ty t) {
     return b_.CreateFCmpUNE(v, llvm::ConstantFP::get(v->getType(), 0.0), "tobool");
 }
 
-llvm::Value* CodeGen::elementPointer(const std::string& name, llvm::Value* index) {
+llvm::Value* CodeGen::elementPointer(const std::string& name, llvm::Value* index, bool nonNegative) {
     Storage& s = var(name);
-    llvm::Value* length = b_.CreateLoad(b_.getInt64Ty(), s.length, name + ".len");
-    llvm::Value* isNegative = b_.CreateICmpSLT(index, b_.getInt64(0), "isneg");
-    llvm::Value* position = b_.CreateSelect(isNegative, b_.CreateAdd(index, length, "wrapped"), index, "idx");
+    llvm::Value* position = index;
+    if (!nonNegative) {
+        llvm::Value* length = b_.CreateLoad(b_.getInt64Ty(), s.length, name + ".len");
+        llvm::Value* isNegative = b_.CreateICmpSLT(index, b_.getInt64(0), "isneg");
+        position = b_.CreateSelect(isNegative, b_.CreateAdd(index, length, "wrapped"), index, "idx");
+    }
     llvm::Value* data = b_.CreateLoad(b_.getPtrTy(), s.value, name + ".data");
     return b_.CreateGEP(llvmType(s.info->type), data, position, "elem.addr");
 }
@@ -175,7 +177,6 @@ void CodeGen::emitProgram(BlockStmt& program) {
 
 
 // Expressions
-
 llvm::Value* IntLiteral::codegen(CodeGen& cg) { return cg.b().getInt64(static_cast<uint64_t>(value_)); }
 
 llvm::Value* FloatLiteral::codegen(CodeGen& cg) { return llvm::ConstantFP::get(cg.b().getDoubleTy(), value_); }
@@ -192,7 +193,8 @@ llvm::Value* VariableRef::codegen(CodeGen& cg) {
 llvm::Value* ArrayIndex::codegen(CodeGen& cg) {
     if (checkDefined_) cg.checkDefined(name_, line());
     llvm::Value* index = index_->codegen(cg);
-    return cg.b().CreateLoad(cg.llvmType(type_), cg.elementPointer(name_, index), name_ + ".elem");
+    return cg.b().CreateLoad(cg.llvmType(type_), cg.elementPointer(name_, index, indexNonNegative_),
+                             name_ + ".elem");
 }
 
 llvm::Value* CallExpr::codegen(CodeGen& cg) {
@@ -377,11 +379,12 @@ void ArrayAllocStmt::codegen(CodeGen& cg) {
 }
 
 void ArrayStoreStmt::codegen(CodeGen& cg) {
-    llvm::Value* value = value_->codegen(cg);
+    llvm::Value* value = value_->codegen(cg);  // Python evaluates the value first
     if (checkDefined_) cg.checkDefined(name_, line());
     llvm::Value* index = index_->codegen(cg);
     CodeGen::Storage& s = cg.var(name_);
-    cg.b().CreateStore(cg.convert(value, value_->type(), s.info->type), cg.elementPointer(name_, index));
+    cg.b().CreateStore(cg.convert(value, value_->type(), s.info->type),
+                       cg.elementPointer(name_, index, indexNonNegative_));
 }
 
 void PrintStmt::codegen(CodeGen& cg) {

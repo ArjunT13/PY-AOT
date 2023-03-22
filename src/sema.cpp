@@ -1,4 +1,4 @@
-// sema.cpp — semantic analysis: name resolution, type inference and checking, and definite assignment.
+// sema.cpp — semantic analysis: name resolution, type inference and checking, definite assignment, and the range analysis of array indices.
 #include <set>
 #include <string>
 
@@ -57,6 +57,9 @@ public:
     NameSet assigned;
     bool needsCheck(const std::string& name);
 
+    NameSet nonNegative;
+    bool indexIsNonNegative(const Expr& index) const;
+
 private:
     void update(VarInfo& v, Ty t) {
         Ty joined = join(v.type, t);
@@ -85,6 +88,7 @@ bool Sema::run(BlockStmt& program) {
 
     checking_ = true;
     assigned.clear();
+    nonNegative.clear();
     const int errorsBefore = diag::errorCount();
     program.analyze(*this);
     if (diag::errorCount() == errorsBefore) {
@@ -119,6 +123,7 @@ void Sema::defineScalar(const std::string& name, Ty valueType, int line) {
                         "', which also holds values of type " + tyName(v->type) + " (line " +
                         std::to_string(v->firstLine) + ")");
     assigned.insert(name);
+    nonNegative.erase(name);  // the new value may be negative
 }
 
 void Sema::defineArray(const std::string& name, Ty elemType, int line) {
@@ -175,6 +180,46 @@ bool Sema::needsCheck(const std::string& name) {
     return true;
 }
 
+
+// Index range analysis
+bool Sema::indexIsNonNegative(const Expr& index) const {
+    int variables = 0;
+    int64_t constant = 0;
+    return index.nonNegativeSum(*this, variables, constant) && variables <= 1;
+}
+
+bool IntLiteral::nonNegativeSum(const Sema&, int&, int64_t& constant) const {
+    constexpr int64_t kLimit = int64_t(1) << 61;
+    if (value_ < 0 || value_ >= kLimit - constant) return false;
+    constant += value_;
+    return true;
+}
+
+bool VariableRef::nonNegativeSum(const Sema& sema, int& variables, int64_t&) const {
+    if (!sema.nonNegative.count(name_)) return false;
+    ++variables;
+    return true;
+}
+
+bool BinaryArith::nonNegativeSum(const Sema& sema, int& variables, int64_t& constant) const {
+    return op_ == ArithOp::Add && type_ == Ty::Int && lhs_->nonNegativeSum(sema, variables, constant) &&
+           rhs_->nonNegativeSum(sema, variables, constant);
+}
+
+void BlockStmt::collectScalarWrites(std::set<std::string>& out) const {
+    for (const auto& s : stmts_) s->collectScalarWrites(out);
+}
+
+void IfStmt::collectScalarWrites(std::set<std::string>& out) const {
+    then_->collectScalarWrites(out);
+    if (else_) else_->collectScalarWrites(out);
+}
+
+void ForRangeStmt::collectScalarWrites(std::set<std::string>& out) const {
+    out.insert(var_);
+    body_->collectScalarWrites(out);
+}
+
 // Expressions
 Ty IntLiteral::analyze(Sema&) { return type_ = Ty::Int; }
 Ty FloatLiteral::analyze(Sema&) { return type_ = Ty::Float; }
@@ -208,7 +253,10 @@ Ty ArrayIndex::analyze(Sema& sema) {
     }
     if (index != Ty::Int && index != Ty::Unknown)
         sema.error(line(), std::string("array indices must be int, not ") + tyName(index));
-    if (sema.checking()) checkDefined_ = sema.needsCheck(name_);
+    if (sema.checking()) {
+        checkDefined_ = sema.needsCheck(name_);
+        indexNonNegative_ = sema.indexIsNonNegative(*index_);
+    }
     return type_ = v->type;
 }
 
@@ -363,7 +411,10 @@ void ArrayStoreStmt::analyze(Sema& sema) {
     if (value != Ty::Unknown && v->type != Ty::Unknown && !assignable(value, v->type))
         sema.error(line(), std::string("cannot store a value of type ") + tyName(value) + " into an element of '" +
                                name_ + "' of type " + tyName(v->type));
-    if (sema.checking()) checkDefined_ = sema.needsCheck(name_);
+    if (sema.checking()) {
+        checkDefined_ = sema.needsCheck(name_);
+        indexNonNegative_ = sema.indexIsNonNegative(*index_);
+    }
 }
 
 void PrintStmt::analyze(Sema& sema) {
@@ -373,18 +424,29 @@ void PrintStmt::analyze(Sema& sema) {
 void IfStmt::analyze(Sema& sema) {
     checkCondition(sema, cond_->analyze(sema), line(), "an if condition");
     const NameSet assignedBefore = sema.assigned;
+    const NameSet nonNegativeBefore = sema.nonNegative;
     then_->analyze(sema);
     const NameSet assignedThen = sema.assigned;
+    const NameSet nonNegativeThen = sema.nonNegative;
     sema.assigned = assignedBefore;
+    sema.nonNegative = nonNegativeBefore;
     if (else_) else_->analyze(sema);
     sema.assigned = intersect(sema.assigned, assignedThen);
+    sema.nonNegative = intersect(sema.nonNegative, nonNegativeThen);
 }
 
 void WhileStmt::analyze(Sema& sema) {
+    if (sema.checking()) {
+        NameSet writes;
+        body_->collectScalarWrites(writes);
+        for (const auto& name : writes) sema.nonNegative.erase(name);
+    }
     checkCondition(sema, cond_->analyze(sema), line(), "a while condition");
     const NameSet assignedBefore = sema.assigned;
+    const NameSet nonNegativeBefore = sema.nonNegative;
     body_->analyze(sema);
     sema.assigned = assignedBefore;
+    sema.nonNegative = nonNegativeBefore;
 }
 
 void ForRangeStmt::analyze(Sema& sema) {
@@ -392,8 +454,20 @@ void ForRangeStmt::analyze(Sema& sema) {
     if (stop != Ty::Int && stop != Ty::Unknown)
         sema.error(line(), std::string("range() argument must be an int, not ") + tyName(stop));
     sema.defineLoopVariable(var_, line());
+
+    NameSet nonNegativeAfter;
+    if (sema.checking()) {
+        NameSet writes;
+        body_->collectScalarWrites(writes);
+        writes.insert(var_);
+        for (const auto& name : writes) sema.nonNegative.erase(name);
+        nonNegativeAfter = sema.nonNegative;
+        const VarInfo* v = sema.lookup(var_);
+        if (v && !v->isArray && v->type == Ty::Int) sema.nonNegative.insert(var_);
+    }
     const NameSet assignedBefore = sema.assigned;
     sema.assigned.insert(var_);
     body_->analyze(sema);
     sema.assigned = assignedBefore;
+    if (sema.checking()) sema.nonNegative = nonNegativeAfter;
 }

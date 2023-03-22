@@ -128,6 +128,7 @@ Options parseArgs(int argc, char** argv) {
 // Options for LLVM's own passes.
 void configureLLVM(const Options& opt) {
     std::vector<const char*> args = {"pyaot"};
+    args.push_back("-enable-load-in-loop-pre=false");
     if (opt.remarks) {
         args.push_back("-pass-remarks=loop-vectorize");
         args.push_back("-pass-remarks-missed=loop-vectorize");
