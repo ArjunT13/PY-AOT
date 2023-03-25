@@ -66,7 +66,7 @@ comparisons, other list forms, and `range()` with more than one argument.
 | stage | file | |
 |---|---|---|
 | parse | `src/lexer.l`, `src/parser.y` | indentation-aware lexer and an LALR(1) grammar; the tree is in `src/ast.h` |
-| sema | `src/sema.cpp` | name resolution, type inference to a fixed point, type checking, definite assignment |
+| sema | `src/sema.cpp` | name resolution, type inference to a fixed point, type checking, definite assignment, index range analysis |
 | irgen | `src/codegen.cpp` | LLVM IR generation |
 | optimize, emit | `src/main.cpp` | LLVM's standard pipeline for the host CPU, then an object file |
 | link | `src/runtime.c` | `main()`, printing and input, linked by the system C compiler |
@@ -76,16 +76,25 @@ keeps Python's evaluation order and results are bit-identical to CPython's.
 LLVM vectorizes whatever it can prove safe. Floats print in the shortest form
 that reads back as the same value, like Python's `repr()`.
 
+Two things let array loops vectorize. First, Python's negative indices cost a
+compare and a select on every access, which hides from LLVM that `A[i + 1]`
+walks through memory in order. Inside `for i in range(n)`, until the body
+assigns `i`, the range analysis knows that `i` is non-negative, so `A[i + c]`
+with a literal `c >= 0` skips the wraparound. `sema.cpp` explains why this
+stays correct even though ints wrap around at 64 bits. Second, PY-AOT turns
+off one LLVM transformation, GVN's load PRE inside loops, which carries values
+like `A[i + 2]` over to the next iteration in a form the vectorizer rejects.
+
 ## Tests
 
-`make test` runs 62 checks from `tests/cases.txt`:
+`make test` runs 65 checks from `tests/cases.txt`:
 
-* **22 run tests**, compiled at `-O0` and `-O3`. Each is a valid Python
+* **23 run tests**, compiled at `-O0` and `-O3`. Each is a valid Python
   program, and its output must match CPython's byte for byte, including any
   error message. Since floats print in round-trip form, matching output means
   bit-identical results.
 * **36 error tests**, which must be rejected with the expected message.
-* **3 IR tests**, which check the generated IR and vectorization.
+* **5 IR tests**, which check the generated IR and vectorization.
 * **A float-printing check** against `repr()` on 50,000 doubles: edge cases,
   powers of two, short decimals and random values, all from a fixed seed. Use
   `python3 tests/run_tests.py --float-count 300000` to check 300,000.
@@ -98,7 +107,7 @@ UndefinedBehaviorSanitizer:
               LDFLAGS="-fsanitize=address,undefined"
     make clean
 
-Any sanitizer report fails the test. All 62 checks pass with no reports, and
+Any sanitizer report fails the test. All 65 checks pass with no reports, and
 on Linux also with LeakSanitizer (macOS doesn't support it). Only PY-AOT's
 own code is instrumented, not LLVM's libraries. On Linux, add `CXX=g++` if
 your clang has no sanitizer runtime.
@@ -141,9 +150,36 @@ References:
 6. P. J. Fleming and J. J. Wallace. How Not to Lie with Statistics: The Correct Way to Summarize Benchmark Results. CACM, 1986.
 7. G. Heiser. Systems Benchmarking Crimes. https://gernot-heiser.org/benchmarking-crimes.html
 
+## Results
+
+These numbers come from `bench/results.txt`, with every raw timing in
+`bench/results.json`. They were measured on an arm64 laptop running macOS,
+plugged in with LLVM 15.0.7. Median time per element, in nanoseconds:
+
+| kernel | PY-AOT | C | Numba | NumPy | CPython |
+|---|---:|---:|---:|---:|---:|
+| saxpy | 0.166 | 0.163 | 0.175 | 0.528 | 45.8 |
+| dot | 0.697 | 0.697 | 0.700 | 0.028 | 39.0 |
+| stencil | 0.154 | 0.199 | 0.156 | 0.834 | 103.5 |
+
+Geometric mean over the three kernels of other time / PY-AOT time, with 95%
+confidence intervals (above 1 means PY-AOT is faster):
+
+| CPython | C | Numba | NumPy |
+|---:|---:|---:|---:|
+| 218 [214, 221] | 1.08 [1.07, 1.11] | 1.02 [1.01, 1.04] | 0.886 [0.875, 0.902] |
+
+PY-AOT, C and Numba all match CPython's results exactly. NumPy wins the dot
+product because `np.dot` calls BLAS, which adds the products in a different
+order, so its result is close but not identical. Differences of a few percent
+between PY-AOT, C and Numba are within what memory layout alone can cause [3],
+so they are best read as on par; the one clear gap is the stencil, where C
+takes 1.29 times as long. Every fit has an R² of at least 0.996, and
+`python3 bench/bench.py --from-json bench/results.json` reproduces the report.
+
 ## Layout
 
     src/      compiler and runtime
     tests/    test runner and cases
-    bench/    benchmark script and kernels
+    bench/    benchmark script, kernels and results
     tools/    LLVM setup script
