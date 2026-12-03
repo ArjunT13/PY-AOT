@@ -140,16 +140,6 @@ How it measures:
   and a hash of the sources. `--from-json results.json` rebuilds the same
   report from that file.
 
-References:
-
-1. criterion (Haskell benchmarking library). https://hackage.haskell.org/package/criterion
-2. A. Abedi and T. Brecht. Conducting Repeatable Experiments in Highly Variable Cloud Computing Environments. ICPE 2017.
-3. T. Mytkowicz et al. Producing Wrong Data Without Doing Anything Obviously Wrong! ASPLOS 2009.
-4. T. Hoefler and R. Belli. Scientific Benchmarking of Parallel Computing Systems. SC15.
-5. T. Kalibera and R. Jones. Rigorous Benchmarking in Reasonable Time. ISMM 2013.
-6. P. J. Fleming and J. J. Wallace. How Not to Lie with Statistics: The Correct Way to Summarize Benchmark Results. CACM, 1986.
-7. G. Heiser. Systems Benchmarking Crimes. https://gernot-heiser.org/benchmarking-crimes.html
-
 ## Results
 
 These numbers come from `bench/results.txt`, with every raw timing in
